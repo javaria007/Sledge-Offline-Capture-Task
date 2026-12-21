@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Sledge Capture",
+    "slug": "sledge-capture",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow access to photos to attach captures.",
+          "cameraPermission": "Allow camera access to capture site photos."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true,
+            "kotlinVersion": "1.9.25"
+          }
+        }
+      ],
+      "expo-font"
+    ],
+    "android": {
+      "package": "com.sledge.capture"
+    },
+    "ios": {
+      "bundleIdentifier": "com.sledge.capture"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+.expo/
+dist/
+server/uploads/
+server/node_modules/
+android/app/build/
