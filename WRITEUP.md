@@ -1,30 +1,65 @@
-# Write-up (edit in your own words)
+# Write-up
 
-## Approach
-- Save first, upload later: file copied to app storage, then SQLite row, then network.
-- SQLite is the source of truth (not Redux persist): atomic per-row writes, indexed queries.
-- State machine: pending → syncing → synced | error.
-- Sync engine: single drain loop, chunked reads (50), 3 parallel uploads, exponential backoff
-  with jitter, auto-retry up to 5 times, manual Retry resets attempts.
-- Triggers: app start, connectivity change (NetInfo), app foreground (AppState), after each capture,
-  plus a 5s heartbeat while offline or work is waiting.
-- Online detection: NetInfo `isConnected` + a real ping to the server (`/health`). `isInternetReachable`
-  is not trusted because it can stay stale after Wi-Fi returns (seen on emulators).
+## What I built
+A small Expo + TypeScript app for a worker with no signal. They take a photo or a
+voice note (voice is mocked). The capture is saved on the phone and uploaded later,
+when the connection is back. A small Express server is the mock endpoint, and it
+fails some requests on purpose so errors are visible.
 
-## Failure modes handled
-- App killed mid-upload → `syncing` reset to `pending` on startup.
-- Response lost (server stored it, app got 500) → Idempotency-Key = capture id; server dedupes.
-- Connection drops mid-queue → item re-queued without counting an attempt; engine stops.
-- Server errors/timeouts → `error` state, backoff, auto retry, then manual retry.
-- Concurrent triggers → `running`/`rerun` flags so only one drain loop runs.
-- Storage growth → photos resized to 1600px / 0.8 quality; synced files deleted after 24h
-  (row kept for history).
+## My approach
+- **Save first, upload later.** The photo is compressed and saved in the app's storage.
+  Then I write a row in SQLite. Only after that does anything touch the network.
+  So if the app dies at any moment, the capture is still on the phone.
+- **SQLite, not Redux persist.** Each item is one row, so updating one item does not
+  rewrite everything. I can also query "what is still pending" directly.
+- **Four states:** pending, syncing, synced, error. Every item shows its state on screen.
+- **One sync queue.** It takes pending items in chunks of 50 and uploads 3 at a time.
+  Each item updates its own state, so one failure does not affect the others.
+- **When sync runs:** on app start, when the network changes, when the app comes back
+  to the foreground, after each new capture, and every 5 seconds while I am offline or
+  something is waiting.
+- **How I decide "online":** if the phone says it is connected, I trust it. If it says
+  it is not, I ask my server once (`/health`) before deciding. I did this because the
+  phone's network state can stay wrong after Wi-Fi or airplane mode comes back.
+- **Storage:** photos are resized to 1600px wide (only if bigger) at 0.8 quality.
+  Synced files are deleted after 24 hours, but the row stays so the history is kept.
+- **While saving:** the screen shows a "Saving capture..." card, because compressing
+  a photo takes a moment.
 
-## Not done / next steps
-- True background sync when the app is killed (expo-background-fetch / TaskManager).
-- Real audio recording (expo-av), upload progress, resumable/chunked uploads.
-- Original-quality upload option for quality-critical photos.
-- Dead-letter state, auth, tests for the sync engine.
+## Retries
+- If an upload fails while I am online, the item goes to **error** and retries by itself
+  after about 2, 4, 8 and 16 seconds. That is 5 tries in total (the first try plus 4 retries).
+- After that, it stays in **error** and the user taps **Retry now**. That starts a fresh
+  set of 5 tries.
+- If I am offline, nothing is counted as a failure. The item just stays **pending**
+  and uploads when the connection returns.
 
-## My experience
-(Add 1–2 real offline-app problems you hit before and how they shaped this design.)
+## Failure modes I handled
+- **App killed during an upload:** the item would be stuck as "syncing". On startup I
+  move every "syncing" item back to "pending".
+- **Server saved the item but the response was lost:** the app retries, so the same
+  item is sent twice. Each upload carries the capture id as an idempotency key, and the
+  server ignores a key it has already seen. The mock server also does this on purpose
+  sometimes, so I could test it.
+- **Connection drops in the middle of the queue:** the item goes back to "pending",
+  it is not counted as a failed try, and the queue stops until I am online again.
+- **Server errors or timeouts:** error state, backoff, automatic retry, then manual retry.
+- **Many triggers at once:** only one sync loop runs at a time. If something new arrives
+  while it is busy, it goes around once more.
+- **Phone storage filling up:** compression plus deleting old synced files.
+
+## What I tested
+I tested on an Android emulator: airplane mode on, capture items, kill and reopen the
+app, airplane mode off, then watch the items sync. The iOS simulator shares the Mac's
+network, so its network state was not reliable for this test.
+
+## What I did not do (next steps)
+- Real background sync when the app is closed (for example with expo-background-fetch).
+  Right now sync runs when the app is open.
+- Real audio recording. The voice note is a mock file.
+- Upload progress, and resumable uploads for very large files.
+- An option to upload the original photo for cases where quality matters.
+- The mock server keeps its idempotency keys in memory. A real server would store them
+  in a database.
+- Auth, and automated tests for the sync queue.
+
